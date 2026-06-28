@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BNC/COCA 10K 单词打卡</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, sans-serif; background: #f8f9fa; color: #333; }
+  #root { max-width: 860px; margin: 0 auto; padding: 12px 10px 40px; }
+  .header { margin-bottom: 10px; }
+  .header h2 { font-size: 17px; color: #2E75B6; }
+  .header .total { font-size: 12px; opacity: 0.5; }
+  .progress-bar { height: 3px; border-radius: 2px; background: #e5e7eb; margin-top: 6px; overflow: hidden; }
+  .progress-fill { height: 100%; background: #22c55e; border-radius: 2px; transition: width 0.3s; }
+  .band-tabs { display: flex; gap: 0; margin: 8px 0; overflow-x: auto; border-bottom: 2px solid #e5e7eb; }
+  .band-tab { padding: 8px 12px; font-size: 13px; border: none; border-bottom: 2px solid transparent;
+    background: transparent; color: #888; cursor: pointer; white-space: nowrap; margin-bottom: -2px; }
+  .band-tab.active { font-weight: 700; color: #2E75B6; border-bottom-color: #2E75B6; }
+  .band-tab .sub { font-size: 9px; opacity: 0.5; display: block; }
+  .controls { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; flex-wrap: wrap; gap: 6px; }
+  .pages { display: flex; gap: 4px; align-items: center; }
+  .page-btn { width: 28px; height: 28px; font-size: 12px; border: 1px solid #ddd; border-radius: 6px;
+    background: transparent; color: #888; cursor: pointer; }
+  .page-btn.active { font-weight: 700; border: 1.5px solid #2E75B6; background: #2E75B6; color: #fff; }
+  .toggle-btn { font-size: 12px; padding: 5px 12px; border-radius: 16px; cursor: pointer; font-weight: 500;
+    border: 1.5px solid #ccc; background: transparent; color: #888; transition: all 0.2s; }
+  .toggle-btn.on { border-color: #2E75B6; background: #2E75B6; color: #fff; }
+  .reset-btn { font-size: 11px; padding: 4px 8px; border: 1px solid #ddd; border-radius: 6px;
+    background: transparent; color: #999; cursor: pointer; }
+  .word-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 0; }
+  .word-item { display: flex; align-items: flex-start; gap: 7px; padding: 7px 8px; cursor: pointer;
+    border-bottom: 1px solid #f0f0f0; transition: opacity 0.2s; user-select: none; }
+  .word-item.checked { opacity: 0.28; }
+  .word-item.detail-on { padding-bottom: 10px; }
+  .checkbox { width: 15px; height: 15px; border-radius: 3px; flex-shrink: 0; margin-top: 1px;
+    border: 1.5px solid #ccc; display: flex; align-items: center; justify-content: center; }
+  .checkbox.on { border: none; background: #2E75B6; }
+  .word-num { font-size: 10px; opacity: 0.35; width: 30px; text-align: right; flex-shrink: 0; margin-top: 2px; }
+  .word-text { font-size: 14px; font-weight: 500; }
+  .word-text.through { text-decoration: line-through; color: #999; }
+  .word-detail { margin-top: 1px; font-size: 10.5px; line-height: 1.4; color: #999; }
+  .word-detail .ipa { font-style: italic; color: #aaa; }
+  .word-detail .pos { color: #2E75B6; font-weight: 600; opacity: 0.8; }
+  .bottom-nav { display: flex; justify-content: center; gap: 8px; margin-top: 12px; padding-bottom: 8px; }
+  .nav-btn { padding: 6px 16px; font-size: 13px; border: 1px solid #ddd; border-radius: 6px;
+    background: transparent; color: #888; cursor: pointer; }
+  .page-info { padding: 6px 0; font-size: 13px; opacity: 0.5; }
+  @media (max-width: 480px) {
+    .word-grid { grid-template-columns: 1fr 1fr; }
+    .band-tab { padding: 6px 8px; font-size: 12px; }
+  }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="data.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script>
+const { useState, useEffect, useCallback } = React;
+const PAGE_SIZE = 200;
+const BANDS = Object.keys(WORD_DATA).map(Number).sort((a,b)=>a-b);
+
+function getPages(band) { return Math.ceil((WORD_DATA[band]||[]).length / PAGE_SIZE); }
+function getPageWords(band, page) {
+  const words = WORD_DATA[band] || [];
+  return words.slice((page-1)*PAGE_SIZE, page*PAGE_SIZE);
+}
+function getBandOffset(band) {
+  return BANDS.filter(b=>b<band).reduce((s,b)=>(s+(WORD_DATA[b]||[]).length),0);
+}
+
+function App() {
+  const [band, setBand] = useState(1);
+  const [page, setPage] = useState(1);
+  const [checked, setChecked] = useState({});
+  const [showDetails, setShowDetails] = useState(false);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    try {
+      const s = localStorage.getItem('wl10k');
+      if (s) {
+        const d = JSON.parse(s);
+        if (d.checked) setChecked(d.checked);
+        if (d.band) setBand(d.band);
+        if (d.page) setPage(d.page);
+        if (d.showDetails) setShowDetails(d.showDetails);
+      }
+    } catch(e) {}
+    setReady(true);
+  }, []);
+
+  const save = useCallback((c, b, p, sd) => {
+    try { localStorage.setItem('wl10k', JSON.stringify({checked:c,band:b,page:p,showDetails:sd})); } catch(e) {}
+  }, []);
+
+  const toggle = (idx) => {
+    const next = {...checked};
+    if (next[idx]) delete next[idx]; else next[idx] = true;
+    setChecked(next);
+    save(next, band, page, showDetails);
+  };
+
+  const changeBand = (b) => { setBand(b); setPage(1); save(checked, b, 1, showDetails); };
+  const changePage = (p) => { setPage(p); save(checked, band, p, showDetails); };
+  const toggleDetails = () => { const n=!showDetails; setShowDetails(n); save(checked, band, page, n); };
+  const resetAll = () => { if(confirm('清除所有打卡记录？')){setChecked({}); save({},band,page,showDetails);} };
+
+  if (!ready) return React.createElement('div', {style:{padding:24}}, 'Loading...');
+
+  const words = getPageWords(band, page);
+  const totalPages = getPages(band);
+  const bandTotal = (WORD_DATA[band]||[]).length;
+  const bandOff = getBandOffset(band);
+  const globalOff = (page-1)*PAGE_SIZE;
+  const totalChecked = Object.keys(checked).length;
+  const totalWords = BANDS.reduce((s,b)=>(s+(WORD_DATA[b]||[]).length),0);
+
+  return React.createElement('div', {id:'root'}, [
+    // Header
+    React.createElement('div', {className:'header', key:'h'}, [
+      React.createElement('div', {style:{display:'flex',justifyContent:'space-between',alignItems:'center'}, key:'ht'},
+        React.createElement('h2', null, 'BNC/COCA 10K 单词打卡'),
+        React.createElement('span', {className:'total'}, `总进度 ${totalChecked}/${totalWords}`)
+      ),
+      React.createElement('div', {className:'progress-bar', key:'pb'},
+        React.createElement('div', {className:'progress-fill', style:{width:`${(totalChecked/totalWords)*100}%`}})
+      )
+    ]),
+    // Band tabs
+    React.createElement('div', {className:'band-tabs', key:'bt'},
+      BANDS.map(b => {
+        const bOff = getBandOffset(b);
+        const bLen = (WORD_DATA[b]||[]).length;
+        const bDone = Object.keys(checked).filter(k=> +k>=bOff && +k<bOff+bLen).length;
+        return React.createElement('button', {
+          key:b, className:`band-tab${b===band?' active':''}`, onClick:()=>changeBand(b)
+        }, [`${b}K`, bDone>0 ? React.createElement('span',{className:'sub',key:'s'},`${bDone}/${bLen}`) : null]);
+      })
+    ),
+    // Controls
+    React.createElement('div', {className:'controls', key:'ct'}, [
+      React.createElement('div', {className:'pages', key:'pg'}, [
+        ...Array.from({length:totalPages},(_,i)=>i+1).map(p =>
+          React.createElement('button', {key:p, className:`page-btn${p===page?' active':''}`, onClick:()=>changePage(p)}, p)
+        ),
+        React.createElement('span', {key:'info', style:{fontSize:11,opacity:0.4,marginLeft:4}}, `(${bandTotal} words)`)
+      ]),
+      React.createElement('div', {style:{display:'flex',gap:6,alignItems:'center'}, key:'btns'}, [
+        React.createElement('button', {key:'tg', className:`toggle-btn${showDetails?' on':''}`, onClick:toggleDetails},
+          showDetails ? '📖 隐藏详情' : '📖 显示详情'),
+        React.createElement('button', {key:'rs', className:'reset-btn', onClick:resetAll}, 'Reset')
+      ])
+    ]),
+    // Word grid
+    React.createElement('div', {className:'word-grid', key:'wg'},
+      words.map((item, i) => {
+        const [word, ipa, pos, zh] = item;
+        const globalIdx = bandOff + globalOff + i;
+        const isChecked = !!checked[globalIdx];
+        return React.createElement('div', {
+          key:i, className:`word-item${isChecked?' checked':''}${showDetails?' detail-on':''}`,
+          onClick:()=>toggle(globalIdx)
+        }, [
+          React.createElement('div', {key:'cb', className:`checkbox${isChecked?' on':''}`},
+            isChecked ? React.createElement('svg',{width:9,height:9,viewBox:'0 0 12 12'},
+              React.createElement('path',{d:'M2 6L5 9L10 3',stroke:'#fff',strokeWidth:2,strokeLinecap:'round',strokeLinejoin:'round',fill:'none'})
+            ) : null
+          ),
+          React.createElement('span', {key:'num', className:'word-num'}, bandOff+globalOff+i+1),
+          React.createElement('div', {key:'wd', style:{flex:1,minWidth:0}}, [
+            React.createElement('span', {key:'w', className:`word-text${isChecked?' through':''}`}, word),
+            showDetails ? React.createElement('div', {key:'dt', className:'word-detail'}, [
+              React.createElement('span', {key:'ipa', className:'ipa'}, ipa),
+              ' ',
+              React.createElement('span', {key:'pos', className:'pos'}, pos),
+              ' ',
+              React.createElement('span', {key:'zh'}, zh)
+            ]) : null
+          ])
+        ]);
+      })
+    ),
+    // Bottom nav
+    totalPages > 1 ? React.createElement('div', {className:'bottom-nav', key:'bn'}, [
+      page > 1 ? React.createElement('button', {key:'prev', className:'nav-btn', onClick:()=>changePage(page-1)}, '← 上一页') : null,
+      React.createElement('span', {key:'pi', className:'page-info'}, `${page}/${totalPages}`),
+      page < totalPages ? React.createElement('button', {key:'next', className:'nav-btn', onClick:()=>changePage(page+1)}, '下一页 →') : null
+    ]) : null
+  ]);
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(App));
+</script>
+</body>
+</html>
